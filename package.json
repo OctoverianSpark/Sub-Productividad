@@ -7,7 +7,9 @@
     "dev": "gulp",
     "db:respaldo": "php database/migrar_cliente_empleado.php --solo-respaldo",
     "db:migrar:simular": "php database/migrar_cliente_empleado.php",
-    "db:migrar": "php database/migrar_cliente_empleado.php --ejecutar"
+    "db:migrar": "php database/migrar_cliente_empleado.php --ejecutar",
+    "db:migrar:relaciones:simular": "php database/migrar_cliente_empleado.php --solo-relaciones",
+    "db:migrar:relaciones": "php database/migrar_cliente_empleado.php --ejecutar --solo-relaciones"
   },
   "repository": {
     "type": "git",

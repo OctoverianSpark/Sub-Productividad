@@ -11,6 +11,11 @@
  *   php database/migrar_cliente_empleado.php --ejecutar              -> respalda TODO en .sql, crea, migra y elimina clientes.tipo
  *   php database/migrar_cliente_empleado.php --ejecutar --conservar-columna
  *                                                                    -> igual, pero NO elimina clientes.tipo
+ *   php database/migrar_cliente_empleado.php [--ejecutar] --solo-relaciones
+ *                                                                    -> solo crea la tabla y las relaciones cliente-empleado
+ *                                                                       nuevas; no toca tarifas, tipos ya asignados ni clientes.tipo
+ *
+ * Las tarifas que ya existen en config/parametros.json nunca se sobrescriben: solo se agregan las que faltan.
  *
  * Con --ejecutar, lo primero es un respaldo completo de la base en database/respaldos/<base>_<fecha>.sql.
  * Si el respaldo falla, no se modifica nada.
@@ -34,9 +39,11 @@ use MVC\Config;
 $opciones = array_slice($argv, 1);
 $ejecutar = in_array("--ejecutar", $opciones, true);
 $soloRespaldo = in_array("--solo-respaldo", $opciones, true);
-$conservarColumna = in_array("--conservar-columna", $opciones, true);
+// Solo crea relaciones cliente-empleado: no toca tarifas, tipos ya asignados ni la columna clientes.tipo
+$soloRelaciones = in_array("--solo-relaciones", $opciones, true);
+$conservarColumna = $soloRelaciones || in_array("--conservar-columna", $opciones, true);
 
-$desconocidas = array_diff($opciones, ["--ejecutar", "--solo-respaldo", "--conservar-columna"]);
+$desconocidas = array_diff($opciones, ["--ejecutar", "--solo-respaldo", "--conservar-columna", "--solo-relaciones"]);
 if ($desconocidas) {
     fwrite(STDERR, "Opcion desconocida: " . implode(" ", $desconocidas) . PHP_EOL);
     exit(1);
@@ -178,7 +185,8 @@ $motor = fn(string $tabla) => strtolower((string) ($filas(
     "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?", [$schema, $tabla]
 )[0]["ENGINE"] ?? ""));
 
-echo "Migracion cliente_empleado | base de datos: $schema@{$_ENV["DB_HOST"]} | modo: " . ($soloRespaldo ? "SOLO RESPALDO" : ($ejecutar ? "EJECUTAR" : "SIMULACION")) . PHP_EOL;
+echo "Migracion cliente_empleado | base de datos: $schema@{$_ENV["DB_HOST"]} | modo: " . ($soloRespaldo ? "SOLO RESPALDO" : ($ejecutar ? "EJECUTAR" : "SIMULACION"))
+    . ($soloRelaciones && !$soloRespaldo ? " (solo relaciones cliente-empleado)" : "") . PHP_EOL;
 
 // =====================================================================
 // 1. ESTADO ACTUAL
@@ -284,15 +292,20 @@ $archivoParametros = dirname(__DIR__) . "/config/parametros.json";
 $porDefecto = json_decode(file_get_contents(dirname(__DIR__) . "/config/parametros.default.json"), true, 512, JSON_THROW_ON_ERROR);
 $tarifasObjetivo = $porDefecto["clientes"]["tarifas"];
 
-if (!is_file($archivoParametros)) {
+if ($soloRelaciones) {
+    info("Se omite (--solo-relaciones): las tarifas quedan como estan (" . implode(", ", $tiposConfig) . ")");
+} elseif (!is_file($archivoParametros)) {
     info("No existe config/parametros.json: ya se usan los tipos por defecto (" . implode(", ", array_keys($tarifasObjetivo)) . ")");
 } else {
     $parametros = Config::todo();
     $actuales = $parametros["clientes"]["tarifas"] ?? [];
 
-    // Las tarifas oficiales (docx Noviembre 2026) + cualquier tipo propio que no sea viejo/nuevo/bilingue
+    // Las tarifas oficiales (docx Noviembre 2026) que falten + cualquier tipo propio que no sea viejo/nuevo/bilingue.
+    // Si un tipo oficial ya existe, se conservan sus valores (no se sobrescriben).
     $extra = array_diff_key($actuales, $tarifasObjetivo, MAPEO_TIPOS);
-    $nuevasTarifas = $tarifasObjetivo + $extra;
+    $nuevasTarifas = [];
+    foreach ($tarifasObjetivo as $tipo => $valores) $nuevasTarifas[$tipo] = $actuales[$tipo] ?? $valores;
+    $nuevasTarifas += $extra;
 
     $defecto = strtolower((string) ($parametros["clientes"]["tipo_defecto"] ?? ""));
     $defecto = MAPEO_TIPOS[$defecto] ?? $defecto;
@@ -302,9 +315,8 @@ if (!is_file($archivoParametros)) {
     info("Tipos actuales: " . (implode(", ", array_keys($actuales)) ?: "(ninguno)"));
     info("Tipos nuevos:   " . implode(", ", array_keys($nuevasTarifas)) . " | por defecto: $defecto");
     foreach ($extra as $tipo => $_) aviso("Se conserva el tipo propio \"$tipo\"");
-    foreach (array_intersect_key($actuales, $tarifasObjetivo) as $tipo => $valores) {
-        if ($valores != $tarifasObjetivo[$tipo]) aviso("Las tarifas de \"$tipo\" se reemplazan por las oficiales");
-    }
+    foreach (array_intersect_key($actuales, $tarifasObjetivo) as $tipo => $_) info("\"$tipo\" ya existe: se conservan sus valores");
+    foreach (array_diff_key($tarifasObjetivo, $actuales) as $tipo => $_) info("\"$tipo\" no existe: se agrega con los valores oficiales");
 
     if (!$cambia) {
         info("Nada que hacer, ya estan configurados");
@@ -411,8 +423,13 @@ foreach (array_diff_key($nombresCliente, $tipoPorCliente) as $id => $nombre) {
 // =====================================================================
 titulo("3. Relaciones a partir de horas_extras");
 
-// Relaciones que ya existian con nombres viejos de tipo
-if ($tablaExiste) {
+// Tipo por defecto ya convertido (paso 1b); se usa si el cliente no esta en el docx
+$tipoDefecto = $defecto ?? strtolower((string) Config::get("clientes.tipo_defecto", ""));
+$tipoDefecto = MAPEO_TIPOS[$tipoDefecto] ?? $tipoDefecto;
+if (!in_array($tipoDefecto, $tiposConfig, true)) $tipoDefecto = $tiposConfig[0];
+
+// Relaciones que ya existian con nombres viejos de tipo (con --solo-relaciones no se tocan)
+if ($tablaExiste && !$soloRelaciones) {
     foreach (MAPEO_TIPOS as $viejo => $nuevo) {
         $n = (int) $filas("SELECT COUNT(*) AS n FROM cliente_empleado WHERE tipo = ?", [$viejo])[0]["n"];
         if (!$n) continue;
@@ -425,7 +442,7 @@ if ($tablaExiste) {
     }
 }
 
-if (!$tieneTipo) {
+if (!$tieneTipo && !$soloRelaciones) {
     info("clientes.tipo ya no existe: no hay datos que migrar");
 } else {
     // Indices por nombre completo; con nombres repetidos gana el ID mas bajo (igual que la aplicacion)
@@ -442,7 +459,8 @@ if (!$tieneTipo) {
         return $indice;
     };
 
-    $clientes = $indexar($filas("SELECT id, nombre, apellido, tipo FROM clientes ORDER BY id"), "Cliente");
+    // Sin la columna tipo (ya migrada) los clientes fuera del docx usan el tipo por defecto
+    $clientes = $indexar($filas("SELECT id, nombre, apellido, " . ($tieneTipo ? "tipo" : "'' AS tipo") . " FROM clientes ORDER BY id"), "Cliente");
     $empleados = $indexar($filas("SELECT id, nombre, apellido FROM empleados ORDER BY id"), "Empleado");
     $parejas = $filas(
         "SELECT cliente, empleado, COUNT(*) AS horas FROM horas_extras
@@ -465,7 +483,7 @@ if (!$tieneTipo) {
 
         // Manda el docx; si el cliente no esta en el docx se usa su tipo anterior convertido
         $tipo = strtolower(trim((string) $c["tipo"]));
-        $tipo = $tipoPorCliente[(int) $c["id"]] ?? (MAPEO_TIPOS[$tipo] ?? $tipo);
+        $tipo = $tipoPorCliente[(int) $c["id"]] ?? (MAPEO_TIPOS[$tipo] ?? ($tipo !== "" ? $tipo : $tipoDefecto));
         if (!in_array($tipo, $tiposConfig, true)) {
             $tipoInvalido[$c["id"]] = clave($c["nombre"] . " " . $c["apellido"]) . " (tipo \"" . $c["tipo"] . "\")";
             continue;
@@ -494,8 +512,8 @@ if (!$tieneTipo) {
 
     $sinHoras = array_filter($clientes, fn($c) => !isset($clientesConHoras[$c["id"]]));
     if ($sinHoras) {
-        aviso(count($sinHoras) . " cliente(s) sin horas cargadas quedan sin relaciones; asigna sus empleados desde la pantalla del cliente:");
-        foreach ($sinHoras as $c) info("    - " . mb_strtoupper(clave($c["nombre"] . " " . $c["apellido"])) . " (tenia tipo \"" . $c["tipo"] . "\")");
+        aviso(count($sinHoras) . " cliente(s) sin horas cargadas (sus relaciones pueden salir del Excel, paso 3c):");
+        foreach ($sinHoras as $c) info("    - " . mb_strtoupper(clave($c["nombre"] . " " . $c["apellido"])) . ($c["tipo"] !== "" ? " (tenia tipo \"" . $c["tipo"] . "\")" : ""));
     }
 
     if ($ejecutar && $nuevas) {
@@ -520,7 +538,9 @@ if (!$tieneTipo) {
 // =====================================================================
 titulo("3b. Tipo del docx en relaciones existentes");
 
-if (!$tablaExiste && !$ejecutar) {
+if ($soloRelaciones) {
+    info("Se omite (--solo-relaciones): las relaciones existentes conservan su tipo");
+} elseif (!$tablaExiste && !$ejecutar) {
     info("La tabla aun no existe: las relaciones nuevas ya se crean con el tipo del docx (paso 3)");
 } else {
     $cambios = [];
@@ -546,11 +566,6 @@ if (!$tablaExiste && !$ejecutar) {
 // 3c. RELACIONES SEGUN EL EXCEL "CLIENTES CONTRATADOS" (ClickUp)
 // =====================================================================
 titulo("3c. Relaciones del Excel CLIENTES CONTRATADOS");
-
-// Tipo por defecto ya convertido (paso 1b); se usa si el cliente no esta en el docx
-$tipoDefecto = $defecto ?? strtolower((string) Config::get("clientes.tipo_defecto", ""));
-$tipoDefecto = MAPEO_TIPOS[$tipoDefecto] ?? $tipoDefecto;
-if (!in_array($tipoDefecto, $tiposConfig, true)) $tipoDefecto = $tiposConfig[0];
 
 $empleadosNorm = [];
 $nombresEmpleado = [];
@@ -628,7 +643,7 @@ titulo("4. Eliminar clientes.tipo");
 if (!$tieneTipo) {
     info("Nada que hacer, la columna ya no existe");
 } elseif ($conservarColumna) {
-    info("Se conserva (--conservar-columna). Vuelve a correr sin esa opcion para eliminarla.");
+    info("Se conserva (" . ($soloRelaciones ? "--solo-relaciones" : "--conservar-columna") . "). Corre la migracion completa para eliminarla.");
 } else {
     $respaldo = "clientes_tipo_respaldo_" . date("Ymd_His");
     info("Se respalda id, nombre, apellido, tipo en la tabla $respaldo");

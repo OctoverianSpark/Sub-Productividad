@@ -277,8 +277,9 @@ function clonarPagina(origen, numero) {
 
 /**
  * Reparte el tiempo entre inicio y final en diurnas/nocturnas y ordinarias/extras.
- * - Las primeras (horas ordinarias por dia + almuerzo) horas transcurridas son la jornada ordinaria.
- * - El almuerzo se descuenta de las diurnas ordinarias (y si no alcanza, de las nocturnas).
+ * - El almuerzo se descuenta al final de la jornada: se cuenta como si saliera "almuerzo" horas antes.
+ *   Ej: 10:00 a 21:00 con 1 h de almuerzo = 10:00 a 20:00 trabajadas.
+ * - Las primeras (horas ordinarias por dia) horas trabajadas son la jornada ordinaria; el resto, extras.
  * - Cada minuto es nocturno si cae dentro del horario nocturno configurado.
  */
 function calcularJornada(inicioTxt, finalTxt, almuerzoHoras, cfg) {
@@ -289,22 +290,16 @@ function calcularJornada(inicioTxt, finalTxt, almuerzoHoras, cfg) {
     const total = Math.round((final - inicio) / 60000);
     if (total <= 0 || total > cfg.maxHoras * 60) return null;
 
-    let almuerzo = Math.round(almuerzoHoras * 60);
-    const limiteOrdinario = Math.round(cfg.horasDia * 60) + almuerzo;
+    const trabajados = Math.max(0, total - Math.round(almuerzoHoras * 60));
+    const limiteOrdinario = Math.round(cfg.horasDia * 60);
     const minutoInicial = inicio.getHours() * 60 + inicio.getMinutes();
     const m = { dOrd: 0, nOrd: 0, dExt: 0, nExt: 0 };
 
-    for (let i = 0; i < total; i++) {
+    for (let i = 0; i < trabajados; i++) {
         const minutoDelDia = (minutoInicial + i) % 1440;
         const nocturno = esNocturno(minutoDelDia, cfg);
         if (i < limiteOrdinario) nocturno ? m.nOrd++ : m.dOrd++;
         else nocturno ? m.nExt++ : m.dExt++;
-    }
-
-    for (const clave of ["dOrd", "nOrd", "dExt", "nExt"]) {
-        const descontar = Math.min(almuerzo, m[clave]);
-        m[clave] -= descontar;
-        almuerzo -= descontar;
     }
 
     const h = (min) => Math.round((min / 60) * 100) / 100;

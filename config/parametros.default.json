@@ -70,11 +70,11 @@
 
     "clientes": {
         "moneda": "Dolares",
-        "tipo_defecto": "tarifa_1",
+        "tipo_defecto": "nuevo",
         "tarifas": {
-            "tarifa_1": { "diurna": 6.0, "nocturna": 6.0, "diurna_dominical": 7.0, "nocturna_dominical": 7.5 },
-            "tarifa_2": { "diurna": 6.5, "nocturna": 7.0, "diurna_dominical": 7.5, "nocturna_dominical": 8.0 },
-            "tarifa_3": { "diurna": 7.0, "nocturna": 8.0, "diurna_dominical": 8.0, "nocturna_dominical": 8.5 }
+            "viejo": { "diurna": 6.0, "nocturna": 6.0, "diurna_dominical": 7.0, "nocturna_dominical": 7.5 },
+            "nuevo": { "diurna": 6.5, "nocturna": 7.0, "diurna_dominical": 7.5, "nocturna_dominical": 8.0 },
+            "bilingue": { "diurna": 7.0, "nocturna": 8.0, "diurna_dominical": 8.0, "nocturna_dominical": 8.5 }
         },
         "logistica": {
             "cena": 5,
